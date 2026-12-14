@@ -1,7 +1,8 @@
 import Finder from "./finder";
 import fs from "fs";
-import yargs from "yargs";
+import {parseArgs} from "util";
 import FileLogger from "fast-file-logger";
+import {version} from "../package.json";
 
 const toGeofeed = (geofeedsObjects) => geofeedsObjects.join("\n");
 
@@ -20,93 +21,77 @@ const logger = new FileLogger({
 
 const epilog = `Copyright (c) 2020-${new Date().getFullYear()}, Massimo Candela (https://massimocandela.com)`;
 
-const params = yargs
-    .usage("Usage: $0 <command> [options]")
+const optionsSpec = [
+    {short: "v", long: "version", type: "boolean", description: "Show version number"},
+    {short: "a", long: "af", type: "string", default: "4,6", description: "Address family"},
+    {short: "o", long: "output", type: "string", default: "result.csv", description: "Output file"},
+    {short: "t", long: "test", type: "string", description: "Test specific inetnum using RDAP"},
+    {short: "c", long: "cache-whois", type: "string", default: "3", description: "Number of days whois cache validity"},
+    {short: "g", long: "cache-geofeed", type: "string", default: "3", description: "Number of days geofeed file cache validity"},
+    {short: "l", long: "cache-location", type: "string", default: ".cache/", description: "Cache directory location"},
+    {short: "s", long: "silent", type: "boolean", description: "Silent mode, don't print errors"},
+    {short: "u", long: "keep-invalid-subdivisions", type: "boolean", description: "Keep invalid subdivisions (accept invalid ISO regions/subdivisions)"},
+    {short: "r", long: "remove-invalid-subdivisions", type: "boolean", description: "Remove invalid subdivisions but keep the rest of the geofeed if valid"},
+    {short: "b", long: "arin-bulk", type: "boolean", description: "Use bulk whois data for ARIN: https://www.arin.net/reference/research/bulkwhois/"},
+    {short: "p", long: "arin-skip-suballocations", type: "boolean", description: "Do not fetch ARIN's sub allocations. You will save considerable time but have a potentially partial output."},
+    {short: "q", long: "detect-suballocations-locally", type: "boolean", description: "Detect ARIN's sub allocations locally instead of downloading a dump file."},
+    {short: "z", long: "include-zip", type: "boolean", description: "Zip codes are deprecated in geofeed and by default are excluded from the output."},
+    {short: "k", long: "keep-non-iso", type: "boolean", description: "Keep entries with invalid ISO codes"},
+    {short: "d", long: "download-timeout", type: "string", description: "Interrupt downloading a geofeed file after seconds"},
+    {short: "x", long: "non-strict", type: "boolean", description: "Accept malformed remarks"},
+    {short: "i", long: "include", type: "string", default: "ripe,apnic,lacnic,afrinic,arin", description: "Include RIRs (comma-separated list)"},
+    {short: "h", long: "help", type: "boolean", description: "Show help"}
+];
 
-    .command("$0", "Run Geofeed finder (default)", function () {
-        yargs
-            .alias("v", "version")
-            .nargs("v", 0)
-            .describe("v", "Show version number")
+const getHelp = () => {
+    const flags = optionsSpec.map(i => `-${i.short}, --${i.long}`);
+    const width = Math.max(...flags.map(i => i.length)) + 2;
 
-            .alias("a", "af")
-            .nargs("a", 1)
-            .default("a", "4,6")
-            .describe("a", "Address family")
+    return [
+        "Usage: geofeed-finder [options]",
+        "",
+        "Run Geofeed finder (default)",
+        "",
+        "Options:",
+        ...optionsSpec.map((option, n) => `  ${flags[n].padEnd(width)}${option.description}${option.default !== undefined ? ` [default: ${option.default}]` : ""}`),
+        "",
+        epilog
+    ].join("\n");
+};
 
-            .alias("o", "output")
-            .nargs("o", 1)
-            .default("o", "result.csv")
-            .describe("o", "Output file")
+const parseCli = (argv) => {
+    const spec = {};
+    for (const {short, long, type} of optionsSpec) {
+        spec[long] = {type, short};
+    }
 
-            .alias("t", "test")
-            .nargs("t", 1)
-            .describe("t", "Test specific inetnum using RDAP")
+    const {values} = parseArgs({args: argv, options: spec, strict: false, allowPositionals: true});
 
-            .alias("c", "cache-whois")
-            .nargs("c", 1)
-            .default("c", 3)
-            .describe("c", "Number of days whois cache validity")
+    const result = {};
+    for (const {short, long, type, default: defaultValue} of optionsSpec) {
+        const value = values[long];
 
-            .alias("g", "cache-geofeed")
-            .nargs("g", 1)
-            .default("g", 3)
-            .describe("g", "Number of days geofeed file cache validity")
+        if (type === "string" && value === true) {
+            console.error(`${getHelp()}\n\nNot enough arguments following: ${short}`);
+            process.exit(1);
+        }
+        result[short] = value ?? defaultValue;
+    }
 
-            .alias("l", "cache-location")
-            .nargs("l", 1)
-            .default("l", ".cache/")
-            .describe("l", "Cache directory location")
+    if (result.h) {
+        console.log(getHelp());
+        process.exit(0);
+    }
 
-            .alias("s", "silent")
-            .nargs("s", 0)
-            .describe("s", "Silent mode, don't print errors")
+    if (result.v) {
+        console.log(version);
+        process.exit(0);
+    }
 
-            .alias("u", "keep-invalid-subdivisions")
-            .nargs("u", 0)
-            .describe("u", "Keep invalid subdivisions (accept invalid ISO regions/subdivisions)")
+    return result;
+};
 
-            .alias("r", "remove-invalid-subdivisions")
-            .nargs("r", 0)
-            .describe("r", "Remove invalid subdivisions but keep the rest of the geofeed if valid")
-
-            .alias("b", "arin-bulk")
-            .nargs("b", 0)
-            .describe("b", "Use bulk whois data for ARIN: https://www.arin.net/reference/research/bulkwhois/")
-
-            .alias("p", "arin-skip-suballocations")
-            .nargs("p", 0)
-            .describe("p", "Do not fetch ARIN's sub allocations. You will save considerable time but have a potentially partial output.")
-
-            .alias("q", "detect-suballocations-locally")
-            .nargs("q", 0)
-            .describe("q", "Detect ARIN's sub allocations locally instead of downloading a dump file.")
-
-            .alias("z", "include-zip")
-            .nargs("z", 0)
-            .describe("z", "Zip codes are deprecated in geofeed and by default are excluded from the output.")
-
-            .alias("k", "keep-non-iso")
-            .nargs("k", 0)
-            .describe("k", "Keep entries with invalid ISO codes")
-
-            .alias("d", "download-timeout")
-            .nargs("d", 1)
-            .describe("d", "Interrupt downloading a geofeed file after seconds")
-
-            .alias("x", "non-strict")
-            .nargs("x", 0)
-            .describe("x", "Accept malformed remarks")
-
-            .alias("i", "include")
-            .nargs("i", 1)
-            .default("i", "ripe,apnic,lacnic,afrinic,arin")
-            .describe("i", "Include RIRs (comma-separated list)");
-    })
-    .help("h")
-    .alias("h", "help")
-    .epilog(epilog)
-    .argv;
+const params = parseCli(process.argv.slice(2));
 
 const options = {
     logger,
